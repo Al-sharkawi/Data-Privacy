@@ -38,7 +38,7 @@ def table_fingerprints(db_path):
     return result
 
 
-def take_backup(label="scheduled"):
+def take_backup(label="scheduled", note=None):
     os.makedirs(BACKUP_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     name = f"app_{stamp}_{label}"
@@ -58,6 +58,8 @@ def take_backup(label="scheduled"):
         "file_sha256": sha256_file(db_copy),
         "tables": table_fingerprints(db_copy),
     }
+    if note:
+        manifest["note"] = note
     enc_path = db_copy + ".enc"
     encrypt_file(db_copy, enc_path, load_or_create_key())
     os.remove(db_copy)
@@ -72,6 +74,11 @@ def take_backup(label="scheduled"):
     for t, info in manifest["tables"].items():
         print(f"         {t}: {info['rows']} rows")
     return manifest
+
+
+def take_incident_snapshot(reason):
+    print(f"[incident] snapshot requested: {reason}")
+    return take_backup(label="incident", note=reason)
 
 
 def cleanup(keep=KEEP_LAST):

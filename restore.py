@@ -16,7 +16,7 @@ def load_manifests():
     if not os.path.isdir(BACKUP_DIR):
         return manifests
     for f in os.listdir(BACKUP_DIR):
-        if f.endswith(".json"):
+        if f.startswith("app_") and f.endswith(".json"):
             with open(os.path.join(BACKUP_DIR, f)) as fh:
                 m = json.load(fh)
             m["_created"] = datetime.fromisoformat(m["created_at"])
@@ -119,9 +119,10 @@ def main():
         return
     print("[restore] backup verified: checksums, table hashes and integrity check all OK")
 
+    prerestore = None
     if os.path.exists(DB_PATH):
         try:
-            take_backup(label="prerestore")
+            prerestore = take_backup(label="prerestore")["backup"]
             print("[restore] current (damaged) database saved as a prerestore snapshot")
         except Exception as e:
             print(f"[restore] warning: could not snapshot current database ({e})")
@@ -136,9 +137,26 @@ def main():
     rto = time.perf_counter() - start
     print(f"[restore] app.db restored from {chosen['backup']}")
     print(f"[restore] RTO (time to restore): {rto:.2f} s")
+    rpo = None
     if cutoff:
         rpo = cutoff - chosen["_created"]
         print(f"[restore] RPO (data window lost before cutoff): {rpo}")
+
+    log_path = os.path.join(BACKUP_DIR, "restore_log.json")
+    log = []
+    if os.path.exists(log_path):
+        with open(log_path) as fh:
+            log = json.load(fh)
+    log.append({
+        "restored_at": datetime.now().isoformat(timespec="seconds"),
+        "restored_from": chosen["backup"],
+        "prerestore_snapshot": prerestore,
+        "cutoff": cutoff.isoformat() if cutoff else None,
+        "rto_seconds": round(rto, 3),
+        "rpo": str(rpo) if rpo is not None else None,
+    })
+    with open(log_path, "w") as fh:
+        json.dump(log, fh, indent=2)
 
 
 if __name__ == "__main__":

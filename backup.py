@@ -6,6 +6,8 @@ import sqlite3
 import time
 from datetime import datetime
 
+from backup_crypto import encrypt_file, load_or_create_key
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "app.db")
 BACKUP_DIR = os.path.join(BASE_DIR, "backups")
@@ -56,10 +58,17 @@ def take_backup(label="scheduled"):
         "file_sha256": sha256_file(db_copy),
         "tables": table_fingerprints(db_copy),
     }
+    enc_path = db_copy + ".enc"
+    encrypt_file(db_copy, enc_path, load_or_create_key())
+    os.remove(db_copy)
+    manifest["backup"] = name + ".db.enc"
+    manifest["encryption"] = "AES-256-GCM"
+    manifest["encrypted_sha256"] = sha256_file(enc_path)
+
     with open(os.path.join(BACKUP_DIR, name + ".json"), "w") as f:
         json.dump(manifest, f, indent=2)
 
-    print(f"[backup] {name}.db  ({manifest['size_bytes']} bytes)")
+    print(f"[backup] {name}.db.enc  ({manifest['size_bytes']} bytes, encrypted)")
     for t, info in manifest["tables"].items():
         print(f"         {t}: {info['rows']} rows")
     return manifest
@@ -67,11 +76,11 @@ def take_backup(label="scheduled"):
 
 def cleanup(keep=KEEP_LAST):
     scheduled = sorted(
-        f for f in os.listdir(BACKUP_DIR) if f.endswith("_scheduled.db")
+        f for f in os.listdir(BACKUP_DIR) if f.endswith("_scheduled.db.enc")
     )
     for old in scheduled[:-keep]:
-        base = old[:-3]
-        for ext in (".db", ".json"):
+        base = old[:-len(".db.enc")]
+        for ext in (".db.enc", ".json"):
             p = os.path.join(BACKUP_DIR, base + ext)
             if os.path.exists(p):
                 os.remove(p)

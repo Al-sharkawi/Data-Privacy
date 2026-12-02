@@ -1,4 +1,5 @@
 from bank import db
+from datetime import datetime
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_login import UserMixin
 from bank import login
@@ -54,3 +55,23 @@ class Transaction(db.Model):
     tr_date = db.Column(db.DateTime, index=False, unique=False)
     tr_src= db.Column(db.Integer, db.ForeignKey('account.acnt_id'))
     tr_trgt= db.Column(db.Integer, index=False, unique=False)
+
+
+class LoginEvent(db.Model):
+    """One row per login attempt, successful or not.
+
+    Shared schema used by the detector, mitigation and restore code:
+    login_events(id, ts, ip, username, role, success).
+    Do not rename columns without telling the team.
+    """
+    __tablename__ = 'login_events'
+
+    id = db.Column(db.Integer, primary_key=True)
+    # Local time, same as last_login / tr_date in the rest of the app
+    ts = db.Column(db.DateTime, index=True, nullable=False, default=datetime.now)
+    # 45 chars is enough for an IPv6 address
+    ip = db.Column(db.String(45), index=True, nullable=False)
+    # What was typed in the form - may be a username that does not exist
+    username = db.Column(db.String(64), index=True)
+    role = db.Column(db.String(20))
+    success = db.Column(db.Boolean, nullable=False, default=False)

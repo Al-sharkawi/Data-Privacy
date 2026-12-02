@@ -21,4 +21,4 @@ migrate = Migrate(app, db)
 login  = LoginManager(app)
 login .login_view = 'login'
 
-from bank import routes, models
+from bank import routes, models, mitigation

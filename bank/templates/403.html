@@ -16,7 +16,11 @@
 				<h3>Error! Access Denied</h3>
 				<h1><span>4</span><span>0</span><span>3</span></h1>
 			</div>
+            {% if blocked %}
+            <h2>your network address has been temporarily blocked because of suspicious activity. try again after {{ blocked.blocked_until.strftime('%H:%M') }}</h2>
+            {% else %}
             <h2>we are sorry, you are not authorized to view this page</h2>
+            {% endif %}
             <a href="{{ url_for('login') }}" style="text-decoration: none;background-color: black;color:white;font-weight: bolder;padding: 2%;">HOME</a>
 		</div>
     </div>

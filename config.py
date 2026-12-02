@@ -9,4 +9,8 @@ class Config(object):
     LOCKOUT_THRESHOLD = int(environ.get('LOCKOUT_THRESHOLD', 5))
     LOCKOUT_WINDOW_MINUTES = int(environ.get('LOCKOUT_WINDOW_MINUTES', 15))
     LOCKOUT_MINUTES = int(environ.get('LOCKOUT_MINUTES', 15))
+    BLOCK_MINUTES_R1 = int(environ.get('BLOCK_MINUTES_R1', 15))
+    BLOCK_MINUTES_R2 = int(environ.get('BLOCK_MINUTES_R2', 60))
+    BLOCK_MINUTES_R3 = int(environ.get('BLOCK_MINUTES_R3', 60))
+    LOCK_MINUTES_R2 = int(environ.get('LOCK_MINUTES_R2', 60))
     RATE_LIMIT_PER_MINUTE = int(environ.get('RATE_LIMIT_PER_MINUTE', 10))

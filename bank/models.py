@@ -105,3 +105,24 @@ class AccountLock(db.Model):
     locked_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     locked_until = db.Column(db.DateTime, index=True, nullable=False)
     reason = db.Column(db.String(200))
+
+
+class BlockedIP(db.Model):
+    __tablename__ = 'blocked_ips'
+
+    id = db.Column(db.Integer, primary_key=True)
+    ip = db.Column(db.String(45), index=True, nullable=False)
+    blocked_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    blocked_until = db.Column(db.DateTime, index=True, nullable=False)
+    reason = db.Column(db.String(200))
+
+
+class MitigationAction(db.Model):
+    __tablename__ = 'mitigation_actions'
+
+    id = db.Column(db.Integer, primary_key=True)
+    ts = db.Column(db.DateTime, index=True, nullable=False, default=datetime.now)
+    rule = db.Column(db.String(10))
+    ip = db.Column(db.String(45))
+    username = db.Column(db.String(64))
+    action = db.Column(db.String(200), nullable=False)

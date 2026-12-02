@@ -9,8 +9,8 @@ from datetime import datetime
 from backup_crypto import encrypt_file, load_or_create_key
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "app.db")
-BACKUP_DIR = os.path.join(BASE_DIR, "backups")
+DB_PATH = os.environ.get("APP_DB_PATH", os.path.join(BASE_DIR, "app.db"))
+BACKUP_DIR = os.environ.get("BACKUP_DIR", os.path.join(BASE_DIR, "backups"))
 KEEP_LAST = 10
 
 

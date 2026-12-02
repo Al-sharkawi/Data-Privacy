@@ -4,6 +4,7 @@ from bank.models import Customer, Login, Account, Transaction, db
 from datetime import datetime
 from bank.forms import RegisterForm, LoginForm, AccountForm
 from bank.login_log import log_login_attempt
+from bank.security import role_required
 from sqlalchemy import or_, desc
 from flask_login import current_user, login_user, logout_user, login_required
 
@@ -75,6 +76,7 @@ def register():
 
 @app.route('/customer')
 @login_required
+@role_required('customer')
 def customer_home():
     if current_user.role == "teller":
         return redirect(url_for('error_403')) # Access denied
@@ -83,6 +85,7 @@ def customer_home():
 
 @app.route('/customer/create', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def create_customer():
     form = RegisterForm()
     if form.validate_on_submit():
@@ -110,6 +113,7 @@ def create_customer():
 
 @app.route('/customer/update', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def update_customer():
     customer = None
     errors = None
@@ -155,6 +159,7 @@ def update_customer():
 
 @app.route('/customer/delete', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def delete_customer():
     customer = None
     if request.method == 'POST':
@@ -191,6 +196,7 @@ def delete_customer():
 
 @app.route('/customer/status')
 @login_required
+@role_required('customer')
 def customer_status():
     if current_user.role == 'teller':
         return redirect(url_for('error_403'))
@@ -200,6 +206,7 @@ def customer_status():
 
 @app.route('/account/create', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def create_account():
     form = AccountForm()
     cust_ids = db.session.query(Customer.cust_id).all()
@@ -228,6 +235,7 @@ def create_account():
 
 @app.route('/account/delete', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def delete_account():
     account = None
     if request.method == 'POST':
@@ -262,6 +270,7 @@ def delete_account():
 
 @app.route('/account/status')
 @login_required
+@role_required('customer')
 def account_status():
     if current_user.role == 'teller':
         return redirect(url_for('error_403'))
@@ -271,6 +280,7 @@ def account_status():
 
 @app.route('/teller')
 @login_required
+@role_required('teller')
 def teller_home():
     if current_user.role == 'customer':
         return redirect(url_for('error_403'))
@@ -279,6 +289,7 @@ def teller_home():
 
 @app.route('/teller/account_details', methods=['GET', 'POST'])
 @login_required
+@role_required('teller')
 def account_details():
     key = None
     account = None
@@ -307,6 +318,7 @@ def account_details():
 
 @app.route('/teller/deposit', methods=['GET', 'POST'])
 @login_required
+@role_required('teller')
 def deposit():
     account = None
     prev_balance = None
@@ -336,6 +348,7 @@ def deposit():
 
 @app.route('/teller/withdraw', methods=['GET', 'POST'])
 @login_required
+@role_required('teller')
 def withdraw():
     account = None
     prev_balance = None
@@ -368,6 +381,7 @@ def withdraw():
 
 @app.route('/teller/transfer', methods=['GET', 'POST'])
 @login_required
+@role_required('teller')
 def transfer():
     tr_history = None
     if request.method == 'POST':
@@ -415,6 +429,7 @@ def transfer():
 
 @app.route('/teller/statement')
 @login_required
+@role_required('teller')
 def statement():
     if current_user.role == 'customer':
         return redirect(url_for('error_403'))

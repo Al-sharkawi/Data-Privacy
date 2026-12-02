@@ -5,3 +5,4 @@ backups/
 *.key
 .env
 app.db
+verify_report.txt

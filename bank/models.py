@@ -95,3 +95,13 @@ class LoginEvent(db.Model):
     username = db.Column(db.String(64), index=True)
     role = db.Column(db.String(20))
     success = db.Column(db.Boolean, nullable=False, default=False)
+
+
+class AccountLock(db.Model):
+    __tablename__ = 'account_locks'
+
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(64), index=True, nullable=False)
+    locked_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    locked_until = db.Column(db.DateTime, index=True, nullable=False)
+    reason = db.Column(db.String(200))

@@ -3,7 +3,8 @@ from flask import render_template, request, redirect, url_for, flash
 from bank.models import Customer, Login, Account, Transaction, db
 from datetime import datetime
 from bank.forms import RegisterForm, LoginForm, AccountForm
-from bank.login_log import log_login_attempt
+from bank.login_log import client_ip, log_login_attempt
+from bank.hardening import active_lock, lock_if_needed, too_many_requests
 from bank.security import role_required
 from sqlalchemy import or_, desc
 from flask_login import current_user, login_user, logout_user, login_required
@@ -32,10 +33,25 @@ def login():
         password = request.form.get('password')
         role = request.form.get('role')
         remember_me = bool(request.form.get('remember_me')) # Radio
+
+        hardening = app.config['HARDENING_ENABLED']
+
+        if hardening and too_many_requests(client_ip()):
+            flash('Too many login attempts from your network. Wait a minute and try again.', category='danger')
+            return render_template('login.html', page='login'), 429
+
+        if hardening and active_lock(uname):
+            log_login_attempt(uname, role, False)
+            flash('Too many failed attempts. This account is temporarily locked - try again later.', category='danger')
+            return redirect(url_for('login'))
+
         user = db.session.query(Login).filter(Login.uname==uname, Login.role==role).first()
         success = bool(user and user.check_password(password or ''))
         # Record every attempt (success or failure) in login_events
         log_login_attempt(uname, role, success)
+        if hardening and not success and lock_if_needed(uname):
+            flash('Too many failed attempts. This account is temporarily locked - try again later.', category='danger')
+            return redirect(url_for('login'))
         if success:
             login_user(user, remember=remember_me)
             user.last_login = datetime.now()

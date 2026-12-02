@@ -3,6 +3,7 @@ from flask import render_template, request, redirect, url_for, flash
 from bank.models import Customer, Login, Account, Transaction, db
 from datetime import datetime
 from bank.forms import RegisterForm, LoginForm, AccountForm
+from bank.login_log import log_login_attempt
 from sqlalchemy import or_, desc
 from flask_login import current_user, login_user, logout_user, login_required
 
@@ -31,7 +32,10 @@ def login():
         role = request.form.get('role')
         remember_me = bool(request.form.get('remember_me')) # Radio
         user = db.session.query(Login).filter(Login.uname==uname, Login.role==role).first()
-        if user and user.check_password(password):
+        success = bool(user and user.check_password(password or ''))
+        # Record every attempt (success or failure) in login_events
+        log_login_attempt(uname, role, success)
+        if success:
             login_user(user, remember=remember_me)
             user.last_login = datetime.now()
             db.session.commit()

@@ -12,6 +12,8 @@ shutil.copy(os.path.join(ROOT, "seed.db"), TMP_DB)
 os.environ["DATABASE_URL"] = "sqlite:///" + TMP_DB
 os.environ.setdefault("SECRET_KEY", "test")
 
+from flask_migrate import upgrade
+
 from bank import app, db
 from bank.models import Account, Customer, Login
 
@@ -23,7 +25,7 @@ TELLER = ("test_teller", "TellerPass#1", "teller")
 
 def make_users():
     with app.app_context():
-        db.create_all()
+        upgrade(directory=os.path.join(ROOT, "migrations"))
         for uname, pw, role in (EXEC, TELLER):
             if not db.session.query(Login).filter_by(uname=uname).first():
                 u = Login(uname=uname, role=role)

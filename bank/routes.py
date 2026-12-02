@@ -99,8 +99,12 @@ def create_customer():
         cust_last_update = datetime.now()
         cust_status = 'Active'
         cust_message = 'Profile Created'
-        customer = Customer(cust_ssn=cust_ssn, cust_name=cust_name, cust_age=cust_age, cust_addr1=cust_addr1,
+        if db.session.query(Customer).filter(Customer.ssn_lookup(cust_ssn)).first():
+            flash('A customer with this SSN already exists.', category='danger')
+            return render_template('create_customer.html', page='create_customer', form=form)
+        customer = Customer(cust_name=cust_name, cust_age=cust_age, cust_addr1=cust_addr1,
                     cust_addr2=cust_addr2, cust_city=cust_city, cust_state=cust_state, cust_last_update=cust_last_update, cust_status=cust_status, cust_message=cust_message)
+        customer.set_ssn(cust_ssn)
         db.session.add(customer)
         db.session.commit()
         flash('Customer creation initiated successfull !.', category='info')
@@ -149,7 +153,7 @@ def update_customer():
             if cust_ssn.strip() == '' and cust_id.strip() == '':
                 flash("Either one is mandatory and must be a 9-digit number", category='danger')
             else:
-                customer = db.session.query(Customer).filter(or_(Customer.cust_ssn == cust_ssn, Customer.cust_id == cust_id)).first()
+                customer = db.session.query(Customer).filter(or_(Customer.ssn_lookup(cust_ssn), Customer.cust_id == cust_id)).first()
                 if customer:
                     flash("Customer Found !", category='success')
                 else:
@@ -185,7 +189,7 @@ def delete_customer():
             if cust_ssn.strip() == '' and cust_id.strip() == '':
                 flash("Either one is mandatory and must be a 9-digit number", category='danger')
             else:
-                customer = db.session.query(Customer).filter(or_(Customer.cust_ssn == cust_ssn, Customer.cust_id == cust_id)).first()
+                customer = db.session.query(Customer).filter(or_(Customer.ssn_lookup(cust_ssn), Customer.cust_id == cust_id)).first()
                 if customer:
                     flash("Customer Found !", category='success')
                 else:

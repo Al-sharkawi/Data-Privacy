@@ -6,6 +6,8 @@ from bank.forms import RegisterForm, LoginForm, AccountForm
 from bank.login_log import log_login_attempt
 from sqlalchemy import or_, desc
 from flask_login import current_user, login_user, logout_user, login_required
+from bank.models import Alert
+from bank.detector import check_login_event
 
 
 @app.route('/')
@@ -34,7 +36,9 @@ def login():
         user = db.session.query(Login).filter(Login.uname==uname, Login.role==role).first()
         success = bool(user and user.check_password(password or ''))
         # Record every attempt (success or failure) in login_events
-        log_login_attempt(uname, role, success)
+        event = log_login_attempt(uname, role, success)
+        # Detection rules R1/R2/R3 - returns the new alerts (for mitigation)
+        new_alerts = check_login_event(event)
         if success:
             login_user(user, remember=remember_me)
             user.last_login = datetime.now()
@@ -443,6 +447,16 @@ def statement():
         else:
             flash("Either one is mandatory", category="danger")
     return render_template('statement.html', page='statement', acnt_ids=acnt_ids, trnsctn=trnsctn, resultMsg=resultMsg)
+
+
+# Detection alerts (R1/R2/R3) - teller role only
+@app.route('/teller/alerts')
+@login_required
+def alerts():
+    if current_user.role != 'teller':
+        return redirect(url_for('error_403'))
+    rows = db.session.query(Alert).order_by(desc(Alert.ts), desc(Alert.id)).limit(200).all()
+    return render_template('alerts.html', page='alerts', alerts=rows)
 
 
 # Ajax target.

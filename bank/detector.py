@@ -7,7 +7,8 @@ exists before the response goes back to the browser.
 Rules
     R1  FAIL_THRESHOLD or more failed logins from one IP inside the window
         -> medium alert (someone is guessing passwords)
-    R2  a SUCCESSFUL login from an IP that has an active R1 (or R3) alert
+    R2  a SUCCESSFUL login from an IP that is under attack: it has an active
+        R1 (or R3) alert, or is over the R1 / R3 limit at this very moment
         -> high alert (the guessing probably worked: likely breach)
     R3  one IP failing on STUFFING_USERNAMES or more different usernames
         inside the window -> medium alert (credential stuffing)
@@ -84,16 +85,25 @@ def _evaluate(event):
     return _check_failure(event)
 
 
-def _check_failure(event):
-    """R1 and R3 look at the failed logins from this IP inside the window."""
-    ip, now = event.ip, event.ts
-    fails = db.session.query(LoginEvent).filter(
+def _failed_logins(ip, now):
+    """The failed logins from this IP inside the window that ends at `now`."""
+    return db.session.query(LoginEvent).filter(
         LoginEvent.ip == ip,
         LoginEvent.success.is_(False),
         LoginEvent.ts > now - timedelta(seconds=WINDOW_SECONDS),
         LoginEvent.ts <= now,
     ).all()
-    usernames = sorted({f.username or '' for f in fails})
+
+
+def _usernames(fails):
+    return sorted({f.username or '' for f in fails})
+
+
+def _check_failure(event):
+    """R1 and R3 look at the failed logins from this IP inside the window."""
+    ip, now = event.ip, event.ts
+    fails = _failed_logins(ip, now)
+    usernames = _usernames(fails)
     alerts = []
 
     # R1: too many failed logins from one IP
@@ -108,7 +118,8 @@ def _check_failure(event):
         alerts.append(_new_alert(
             event, 'R3', 'medium', None,
             f'{len(usernames)} different usernames failed from this IP in the last '
-            f'{WINDOW_SECONDS} s (limit {STUFFING_USERNAMES}): {", ".join(usernames)}'))
+            f'{WINDOW_SECONDS} s (limit {STUFFING_USERNAMES}): '
+            + ', '.join(repr(u) for u in usernames)))
 
     return alerts
 
@@ -117,17 +128,25 @@ def _check_success(event):
     """R2: a success from an IP that is in the middle of an attack."""
     ip, now = event.ip, event.ts
     earlier = _active_alert(R2_AFTER_RULES, ip, now)
-    if earlier is None:
-        return []
+    if earlier is not None:
+        seconds = max(0, (now - earlier.ts).total_seconds())
+        after = f'{seconds:.0f} s after {earlier.rule} alert #{earlier.id}'
+    else:
+        # No alert in the active period - but a burst that was not alerted
+        # again (same attack, see ATTACK_ACTIVE_SECONDS) still counts if the
+        # IP is over the R1 / R3 limit right now.
+        fails = _failed_logins(ip, now)
+        if len(fails) < FAIL_THRESHOLD and len(_usernames(fails)) < STUFFING_USERNAMES:
+            return []
+        after = f'right after {len(fails)} failed logins in {WINDOW_SECONDS} s'
     # One R2 per compromised account: a second account broken into from the
     # same IP is a new alert, the same account again is a duplicate.
     if _active_alert(('R2',), ip, now, username=event.username):
         return []
-    seconds = (now - earlier.ts).total_seconds()
     return [_new_alert(
         event, 'R2', 'high', event.username,
-        f'Successful login as {event.username!r} ({event.role}) {seconds:.0f} s after '
-        f'{earlier.rule} alert #{earlier.id} from the same IP - likely breach')]
+        f'Successful login as {event.username!r} ({event.role}) {after} '
+        f'from the same IP - likely breach')]
 
 
 def _active_alert(rules, ip, now, username=None):
@@ -136,7 +155,6 @@ def _active_alert(rules, ip, now, username=None):
         Alert.rule.in_(rules),
         Alert.ip == ip,
         Alert.ts > now - timedelta(seconds=ATTACK_ACTIVE_SECONDS),
-        Alert.ts <= now,
     )
     if username is not None:
         query = query.filter(Alert.username == username)

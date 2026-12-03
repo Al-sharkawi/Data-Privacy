@@ -46,6 +46,7 @@ results = []
 
 
 def check(name, passed):
+    passed = bool(passed)
     results.append(passed)
     print(f"[{'PASS' if passed else 'FAIL'}] {name}")
 
@@ -73,9 +74,9 @@ def test_r1():
     check(f"R1: {X - 1} fails in the window -> no alert", all(f == [] for f in fired))
     alerts = attempt(ip, "alice", False, X)
     check(f"R1: fail number {X} raises R1", rules(alerts) == ["R1"])
-    a = alerts[0]
     check("R1: alert is medium, with the IP and the username",
-          a.severity == "medium" and a.ip == ip and a.username == "alice" and a.id is not None)
+          alerts and alerts[0].severity == "medium" and alerts[0].ip == ip
+          and alerts[0].username == "alice" and alerts[0].id is not None)
     more = [rules(attempt(ip, "alice", False, X + 1 + i)) for i in range(10)]
     check("R1: more fails in the same attack -> no duplicate alert",
           all(m == [] for m in more) and count("R1", ip) == 1)
@@ -102,6 +103,34 @@ def test_r1_new_attack():
         again += attempt(ip, "alice", False, ACTIVE + 30 + i)
     check("R1: a new burst after the active period raises a new R1",
           rules(again) == ["R1"] and count("R1", ip) == 2)
+
+
+def test_r1_same_instant():
+    """Two attempts 1 ms apart, checked in the 'wrong' order, still give one alert."""
+    ip = "10.0.0.31"
+    for i in range(X - 1):
+        attempt(ip, "alice", False, i)
+    first = LoginEvent(ts=T0 + timedelta(seconds=X), ip=ip, username="alice", role="teller", success=False)
+    second = LoginEvent(ts=T0 + timedelta(seconds=X, milliseconds=1), ip=ip, username="alice",
+                        role="teller", success=False)
+    db.session.add_all([first, second])
+    db.session.commit()
+    check_login_event(second)
+    check_login_event(first)
+    check("R1: two attempts at the same instant -> still only one alert", count("R1", ip) == 1)
+
+
+def test_r2_resumed_attack():
+    """The attacker pauses, comes back inside the active period, then gets in."""
+    ip = "10.0.0.32"
+    for i in range(X):
+        attempt(ip, "victim", False, i)                    # first burst -> R1
+    resumed = []
+    for i in range(X + 1):
+        resumed += attempt(ip, "victim", False, ACTIVE - 20 + i)   # same attack, no new alert
+    check("R1: burst that resumes inside the active period -> no second alert", resumed == [])
+    alerts = attempt(ip, "victim", True, ACTIVE + 8)       # the first alert has just expired
+    check("R2: success right after that burst is still flagged as a breach", rules(alerts) == ["R2"])
 
 
 def test_r2():
@@ -230,6 +259,8 @@ def main():
         test_r1()
         test_r1_window()
         test_r1_new_attack()
+        test_r1_same_instant()
+        test_r2_resumed_attack()
         test_r2()
         test_normal_user()
         test_r3()

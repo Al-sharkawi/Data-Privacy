@@ -57,6 +57,24 @@ class Transaction(db.Model):
     tr_trgt= db.Column(db.Integer, index=False, unique=False)
 
 
+class Alert(db.Model):
+    """One row per detection alert (Tibah). Created by bank/detector.py.
+
+    Shared schema: alerts(id, ts, rule, severity, ip, username, details).
+    Do not rename columns without telling the team.
+    """
+    __tablename__ = 'alerts'
+
+    id = db.Column(db.Integer, primary_key=True)
+    # Local time the alert was raised, same clock as login_events.ts
+    ts = db.Column(db.DateTime, index=True, nullable=False, default=datetime.now)
+    rule = db.Column(db.String(10), index=True, nullable=False)   # 'R1', 'R2' or 'R3'
+    severity = db.Column(db.String(10), nullable=False)           # 'medium' or 'high'
+    ip = db.Column(db.String(45), index=True, nullable=False)
+    username = db.Column(db.String(64))                           # empty for R3 (many usernames)
+    details = db.Column(db.String(255))
+
+
 class LoginEvent(db.Model):
     """One row per login attempt, successful or not.
 

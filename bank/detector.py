@@ -18,6 +18,7 @@ empty list), so the mitigation code can react to them:
     for alert in check_login_event(event):
         ...   # alert.rule, alert.severity, alert.ip, alert.username
 """
+import threading
 from datetime import timedelta
 
 from bank import app
@@ -31,7 +32,10 @@ from bank.models import Alert, LoginEvent, db
 WINDOW_SECONDS = 60
 
 # R1: this many failed logins from one IP inside the window raises an alert.
-FAIL_THRESHOLD = 5
+# From the data: in 10 rounds of normal_traffic.py the busiest normal IP
+# reached 5 failed logins in 60 s (users mistype, and log in more than once a
+# minute), so 5 already gives a false alarm. 7 = highest normal value + 2.
+FAIL_THRESHOLD = 7
 
 # R3: this many DIFFERENT usernames failing from one IP inside the window.
 STUFFING_USERNAMES = 3
@@ -46,6 +50,8 @@ R2_AFTER_RULES = ('R1', 'R3')
 
 DETAILS_MAX = 255  # size of the alerts.details column
 
+_lock = threading.Lock()
+
 
 def check_login_event(event):
     """Run the rules on one saved LoginEvent. Returns the new Alert rows.
@@ -54,13 +60,16 @@ def check_login_event(event):
     has not been created yet) the error is logged and login carries on.
     """
     try:
-        alerts = _evaluate(event)
-        if alerts:
-            db.session.add_all(alerts)
-            db.session.commit()
-            for alert in alerts:
-                app.logger.warning('ALERT %s (%s) ip=%s user=%r: %s', alert.rule,
-                                   alert.severity, alert.ip, alert.username, alert.details)
+        # One attempt at a time: two requests arriving at the same instant
+        # must not both decide "no alert yet" and create the same alert twice.
+        with _lock:
+            alerts = _evaluate(event)
+            if alerts:
+                db.session.add_all(alerts)
+                db.session.commit()
+        for alert in alerts:
+            app.logger.warning('ALERT %s (%s) ip=%s user=%r: %s', alert.rule,
+                               alert.severity, alert.ip, alert.username, alert.details)
         return alerts
     except Exception:
         db.session.rollback()

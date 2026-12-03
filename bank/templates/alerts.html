@@ -16,22 +16,24 @@
     <div class="table-responsive">
         <table class="table table-hover table-bordered text-center" style="border:2px solid black">
             <tr style="background-color: yellow;opacity: 0.9;border:2px solid black">
-                <th>#</th><th>Time</th><th>Rule</th><th>Severity</th><th>IP</th><th>Username</th><th>Details</th>
+                <th>#</th><th>Time</th><th>Rule</th><th>Severity</th><th>IP</th><th>Username</th>
             </tr>
             {% for alert in alerts %}
-            <tr>
+            <tr style="border-top:2px solid black">
                 <td>{{ alert.id }}</td>
                 <td style="white-space:nowrap">{{ alert.ts.strftime("%d-%m-%Y %H:%M:%S") }}</td>
                 <td><b>{{ alert.rule }}</b></td>
                 <td><span class="label label-{{ 'danger' if alert.severity == 'high' else 'warning' }}">{{ alert.severity }}</span></td>
                 <td>{{ alert.ip }}</td>
                 <td>{{ alert.username or '-' }}</td>
-                <td class="text-left">{{ alert.details }}</td>
+            </tr>
+            <tr>
+                <td colspan="6" class="text-left text-muted" style="word-break:break-word">{{ alert.details }}</td>
             </tr>
             {% endfor %}
         </table>
     </div>
-    <p class="text-muted text-center">Newest first, last {{ alerts|length }} alert(s). Refresh the page to update.</p>
+    <p class="text-muted text-center">Newest first, {{ alerts|length }} alert(s) shown (at most 200). Refresh the page to update.</p>
     {% else %}
     <p class="alert alert-success text-center">No alerts yet.</p>
     {% endif %}

@@ -11,8 +11,12 @@ then reads what the detector did from app.db:
 
 Start the app first (flask run) and seed the test users (seed_test_users.py):
 
-    python detection_results.py              # everything, about 6 minutes
+    python detection_results.py              # everything, about 10 minutes
+    python detection_results.py --rounds 2   # less normal traffic: quicker, weaker
     python detection_results.py --skip slow  # leave out the slow attack (3+ min)
+
+If you change a setting in bank/detector.py, restart `flask run` before
+measuring: a server that is already running keeps the old values.
 
 Output: results/detection_results.csv and results/detection_results.md
 
@@ -26,6 +30,7 @@ import sqlite3
 import sys
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import requests
 
@@ -44,7 +49,7 @@ NORMAL_IPS = sorted({u["ip"] for u in NORMAL_USERS})
 
 
 def query(db, sql, params=()):
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)  # read-only
     try:
         return con.execute(sql, params).fetchall()
     finally:
@@ -124,6 +129,10 @@ def measure(db, name, ips, run):
         "attempts_to_detect": "-",
     }
 
+    if not events:
+        row["result"] = "NO DATA (no login attempts were logged - IP blocked, or the app uses another database?)"
+        return row
+
     if name == "normal":
         # Nothing here is an attack, so every alert is a false alarm.
         row["false_alarms"] = len(alerts)
@@ -165,7 +174,8 @@ def main():
     ap = argparse.ArgumentParser(description="Run normal traffic and every attack mode, then report detection results.")
     ap.add_argument("--db", default=DEFAULT_DB, help="SQLite file the running app uses (default: app.db)")
     ap.add_argument("--out", default=DEFAULT_OUT, help="folder for the result tables (default: results)")
-    ap.add_argument("--rounds", type=int, default=2, help="rounds of normal traffic (default 2)")
+    ap.add_argument("--rounds", type=int, default=10,
+                    help="rounds of normal traffic (default 10, the amount the threshold was chosen from)")
     ap.add_argument("--slow-delay", type=float, default=20.0, help="seconds between slow attempts (default 20)")
     ap.add_argument("--skip", nargs="*", default=[], choices=SCENARIOS, help="scenarios to leave out")
     args = ap.parse_args()
@@ -187,8 +197,20 @@ def main():
     notes = [
         "seconds_to_detect / attempts_to_detect: from the attacker's first login attempt to the first alert.",
         "false_alarms: alerts raised on IPs that were not attacking during that scenario.",
-        "A MISSED slow attack is expected: it stays under the per-minute threshold on purpose.",
     ]
+    by_name = {r["scenario"]: r for r in rows}
+    if "normal" in by_name:
+        notes.append(f"normal: false alarms counted over {args.rounds} round(s) of normal_traffic.py "
+                     f"({by_name['normal']['attempts']} login attempts).")
+    if "slow" in by_name:
+        if by_name["slow"]["result"] == "MISSED":
+            notes.append("A MISSED slow attack is expected: it stays under the per-minute threshold on purpose.")
+        elif by_name["slow"]["result"].startswith("CAUGHT"):
+            notes.append("The slow attack was not missed in this run (see --slow-delay and FAIL_THRESHOLD).")
+    if args.skip:
+        notes.append("Not run in this table: " + ", ".join(sorted(set(args.skip))) + ".")
+    notes.append("These numbers describe the detector settings above as loaded by the running app "
+                 "(restart flask run after changing bank/detector.py).")
     print("\n\n" + settings + "\n")
     print(text_table(rows))
     print()

@@ -24,6 +24,7 @@ import argparse
 import os
 import sqlite3
 import sys
+from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")  # draw to a file, no window needed
@@ -34,6 +35,7 @@ import pandas as pd
 
 from bank.detector import FAIL_THRESHOLD, STUFFING_USERNAMES, WINDOW_SECONDS
 from bruteforce import ATTACKER_IP  # Yousef: attack mode -> attacker IP
+from sim_users import NORMAL_USERS  # Yousef: the simulated normal users
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB = os.path.join(BASE_DIR, "app.db")
@@ -46,6 +48,7 @@ CANDIDATE_THRESHOLDS = [3, 5, 10, 20]
 MARGIN = 2
 
 MODE_BY_ATTACKER_IP = {ip: mode for mode, ip in ATTACKER_IP.items()}
+NORMAL_IPS = {u["ip"] for u in NORMAL_USERS}
 ATTACK_MODES = list(ATTACKER_IP)  # fast, stuffing, slow
 
 # Chart colours (colour-blind-safe pair) and neutral inks
@@ -57,10 +60,10 @@ GRID = "#e1e0d9"
 SURFACE = "#fcfcfb"
 
 
-def load_events(db_path, since=None):
+def load_events(db_path):
     if not os.path.exists(db_path):
         sys.exit(f"{db_path} not found. Create it first: copy seed.db app.db, then flask db upgrade")
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    con = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)  # read-only
     try:
         df = pd.read_sql_query(
             "SELECT id, ts, ip, username, role, success FROM login_events ORDER BY ts, id", con)
@@ -71,13 +74,11 @@ def load_events(db_path, since=None):
     df["ts"] = pd.to_datetime(df["ts"], format="ISO8601")
     df["success"] = df["success"].astype(bool)
     df["username"] = df["username"].fillna("")
-    if since:
-        df = df[df["ts"] >= pd.Timestamp(since)]
     return df.reset_index(drop=True)
 
 
 def label_ip(ip):
-    """'attack: fast' for the known attacker IPs, 'normal' for everything else."""
+    """'attack: fast' for the attacker IPs, 'normal' for the simulated users' IPs."""
     mode = MODE_BY_ATTACKER_IP.get(ip)
     return f"attack: {mode}" if mode else "normal"
 
@@ -212,12 +213,36 @@ def main():
     ap.add_argument("--since", help='only use events from this time on, e.g. "2026-12-03 18:00"')
     args = ap.parse_args()
 
-    df = load_events(args.db, args.since)
+    df = load_events(args.db)
     if df.empty:
         sys.exit("login_events is empty. Start the app, then run normal_traffic.py "
                  "and bruteforce.py to create some traffic first.")
 
+    # Only the simulated users and attackers have a known label. Anything else
+    # (for example your own browser on 127.0.0.1) is left out, so trying wrong
+    # passwords by hand does not count as "normal" and push the threshold up.
+    known = NORMAL_IPS | set(MODE_BY_ATTACKER_IP)
+    other = sorted(set(df["ip"]) - known)
+    if other:
+        print(f"NOTE: ignoring logins from {', '.join(other)} (not a simulated user or attacker IP)\n")
+        df = df[df["ip"].isin(known)].reset_index(drop=True)
+        if df.empty:
+            sys.exit("No logins from the simulated users or attackers yet. "
+                     "Run normal_traffic.py and bruteforce.py first.")
+
+    # Count over the whole log first, then cut: an attack that started just
+    # before --since still has its earlier failures inside the window.
     fails = window_counts(df, args.window)
+    if args.since:
+        try:
+            cutoff = pd.Timestamp(args.since)
+        except ValueError:
+            sys.exit(f'--since: could not understand {args.since!r}, use e.g. "2026-12-03 18:00"')
+        df = df[df["ts"] >= cutoff]
+        fails = fails[fails["ts"] >= cutoff]
+        if df.empty:
+            sys.exit(f"No login events since {cutoff}.")
+
     summary = per_ip_summary(df, fails)
     normal = summary[~summary["is_attack"]]
     attacks = summary[summary["is_attack"]]
@@ -234,20 +259,26 @@ def main():
                  f"from {df['ts'].min():%Y-%m-%d %H:%M:%S} to {df['ts'].max():%H:%M:%S}")
     lines.append(f"IPs: {len(normal)} normal, {len(attacks)} attacker   |   window: {args.window} s")
     lines.append("")
-    lines.append(f"Highest number of failed logins a NORMAL IP reaches in {args.window} s: {normal_max}")
-    lines.append(f"Suggested threshold (highest normal value + margin {MARGIN}): "
-                 f">= {suggested} failed logins per IP per {args.window} s")
-    if FAIL_THRESHOLD > normal_max:
-        lines.append(f"detector.py uses FAIL_THRESHOLD = {FAIL_THRESHOLD}: OK, "
-                     f"{FAIL_THRESHOLD - normal_max} above the highest normal value.")
-    else:
-        lines.append(f"WARNING: detector.py uses FAIL_THRESHOLD = {FAIL_THRESHOLD}, but normal traffic "
-                     f"reaches {normal_max} -> false alarms. Consider raising it to {suggested}.")
-    lines.append("")
-    lines.append(f"Different usernames failing from one NORMAL IP in {args.window} s: at most "
-                 f"{normal_max_names} (R3 fires at STUFFING_USERNAMES = {STUFFING_USERNAMES})")
     if len(normal) == 0:
-        lines.append("NOTE: no normal traffic in the log yet - run normal_traffic.py first.")
+        lines.append("NOTE: no normal traffic in the log yet - run normal_traffic.py first. "
+                     "No threshold can be suggested without it.")
+    else:
+        lines.append(f"Highest number of failed logins a NORMAL IP reaches in {args.window} s: {normal_max}")
+        lines.append(f"Suggested threshold (highest normal value + margin {MARGIN}): "
+                     f">= {suggested} failed logins per IP per {args.window} s")
+        if FAIL_THRESHOLD >= suggested:
+            lines.append(f"detector.py uses FAIL_THRESHOLD = {FAIL_THRESHOLD}: OK, "
+                         f"{FAIL_THRESHOLD - normal_max} above the highest normal value.")
+        elif FAIL_THRESHOLD > normal_max:
+            lines.append(f"detector.py uses FAIL_THRESHOLD = {FAIL_THRESHOLD}: no false alarms in this data, "
+                         f"but only {FAIL_THRESHOLD - normal_max} above the highest normal value "
+                         f"(wanted margin: {MARGIN}).")
+        else:
+            lines.append(f"WARNING: detector.py uses FAIL_THRESHOLD = {FAIL_THRESHOLD}, but normal traffic "
+                         f"reaches {normal_max} -> false alarms. Consider raising it to {suggested}.")
+        lines.append("")
+        lines.append(f"Different usernames failing from one NORMAL IP in {args.window} s: at most "
+                     f"{normal_max_names} (R3 fires at STUFFING_USERNAMES = {STUFFING_USERNAMES})")
     if len(attacks) == 0:
         lines.append("NOTE: no attack traffic in the log yet - run bruteforce.py fast / stuffing / slow "
                      "to fill the 'missed attacks' columns.")

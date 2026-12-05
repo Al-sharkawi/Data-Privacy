@@ -1,25 +1,4 @@
-"""Choose the detection threshold from data (Tibah).
 
-Reads the login_events table from app.db and answers one question:
-"how many failed logins from one IP in 60 seconds is still normal?"
-
-For every failed login it counts the failed logins from the same IP in the
-60 seconds up to that moment - exactly the count rule R1 in bank/detector.py
-looks at. The highest count normal users reach is the level the threshold
-must stay above.
-
-Run it AFTER there is traffic in the log (see normal_traffic.py, bruteforce.py):
-
-    python threshold_analysis.py
-
-Output (folder results/):
-    threshold_chart.png   bar chart: worst 60 s window per IP + the threshold
-    threshold_table.csv   thresholds 3, 5, 10, 20: false alarms vs missed attacks
-    fails_per_ip.csv      the numbers behind the chart, one row per IP
-    threshold_report.md   the same tables as text, ready to paste in the report
-
-Read-only: this script never changes app.db.
-"""
 import argparse
 import os
 import sqlite3
@@ -41,10 +20,13 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB = os.path.join(BASE_DIR, "app.db")
 DEFAULT_OUT = os.path.join(BASE_DIR, "results")
 
+# Thresholds to compare (the detector's 7 is added automatically in main)
 CANDIDATE_THRESHOLDS = [3, 5, 10, 20]
 # How far above the highest normal value the suggested threshold sits.
 # The normal-traffic sample is small and random, so the next run can go a
 # little higher than the highest value seen so far; 2 leaves room for that.
+# Safety margin above the busiest normal user.
+# It is a judgment call because the sample is small and random.
 MARGIN = 2
 
 MODE_BY_ATTACKER_IP = {ip: mode for mode, ip in ATTACKER_IP.items()}
@@ -60,6 +42,7 @@ GRID = "#e1e0d9"
 SURFACE = "#fcfcfb"
 
 
+# Step 1: read the login attempts from app.db (read only)
 def load_events(db_path):
     if not os.path.exists(db_path):
         sys.exit(f"{db_path} not found. Create it first: copy seed.db app.db, then flask db upgrade")
@@ -77,12 +60,16 @@ def load_events(db_path):
     return df.reset_index(drop=True)
 
 
+# Is this IP an attacker or a normal user?
 def label_ip(ip):
     """'attack: fast' for the attacker IPs, 'normal' for the simulated users' IPs."""
     mode = MODE_BY_ATTACKER_IP.get(ip)
     return f"attack: {mode}" if mode else "normal"
 
 
+# Step 2: for each failure, how many failures in the last 60 seconds?
+# Example: failures at seconds 0, 10, 50, 65
+# At second 65 we count only 10, 50, 65 = 3
 def window_counts(df, window_seconds):
     """For every FAILED login: what the detector sees at that moment.
 
@@ -98,6 +85,7 @@ def window_counts(df, window_seconds):
         times = group["ts"].to_numpy()
         names = group["username"].to_numpy()
         # index of the first failure that is still inside the window
+        # first = position of the oldest failure still inside the window
         first = np.searchsorted(times, times - window, side="right")
         position = np.arange(len(times))
         fails.loc[group.index, "fails_in_window"] = position - first + 1
@@ -106,6 +94,7 @@ def window_counts(df, window_seconds):
     return fails
 
 
+# Step 3: the highest value each IP reached
 def per_ip_summary(df, fails):
     rows = []
     for ip, group in df.groupby("ip"):
@@ -124,6 +113,9 @@ def per_ip_summary(df, fails):
     return summary.sort_values(["is_attack", "ip"]).reset_index(drop=True)
 
 
+# Step 4: for each threshold count
+# false_alarms   = normal users it would accuse
+# missed_attacks = attacks it would not catch
 def threshold_table(summary, thresholds):
     """For each candidate threshold: who would R1 flag?"""
     normal = summary[~summary["is_attack"]]
@@ -147,6 +139,7 @@ def threshold_table(summary, thresholds):
     return pd.DataFrame(rows)
 
 
+# Step 5: the chart (blue = normal, orange = attacker)
 def draw_chart(summary, window_seconds, thresholds, path):
     labels = [f"{r.ip}  ({r.label})" for r in summary.itertuples()]
     values = summary["max_fails_in_window"].to_numpy()
@@ -198,6 +191,7 @@ def draw_chart(summary, window_seconds, thresholds, path):
     plt.close(fig)
 
 
+# Turn a table into text you can paste in the report
 def markdown_table(df):
     header = "| " + " | ".join(str(c) for c in df.columns) + " |"
     rule = "|" + "|".join(" --- " for _ in df.columns) + "|"
@@ -205,6 +199,7 @@ def markdown_table(df):
     return "\n".join([header, rule] + body)
 
 
+# Runs all the steps
 def main():
     ap = argparse.ArgumentParser(description="Choose the failed-login threshold from login_events.")
     ap.add_argument("--db", default=DEFAULT_DB, help="SQLite file to read (default: app.db)")
@@ -221,6 +216,7 @@ def main():
     # Only the simulated users and attackers have a known label. Anything else
     # (for example your own browser on 127.0.0.1) is left out, so trying wrong
     # passwords by hand does not count as "normal" and push the threshold up.
+    # Use only simulated users and attackers (not our own browser tests)
     known = NORMAL_IPS | set(MODE_BY_ATTACKER_IP)
     other = sorted(set(df["ip"]) - known)
     if other:
@@ -247,9 +243,13 @@ def main():
     normal = summary[~summary["is_attack"]]
     attacks = summary[summary["is_attack"]]
 
+    # Join the compared thresholds with the detector's 7, no repeats
     thresholds = sorted(set(CANDIDATE_THRESHOLDS) | {FAIL_THRESHOLD})
     table = threshold_table(summary, thresholds)
 
+    # This is where 7 comes from:
+    # busiest normal user = 5, then 5 + MARGIN = 7
+    # The script only suggests. The real value is set in detector.py.
     normal_max = int(normal["max_fails_in_window"].max()) if len(normal) else 0
     normal_max_names = int(normal["max_usernames_in_window"].max()) if len(normal) else 0
     suggested = normal_max + MARGIN
@@ -293,6 +293,7 @@ def main():
     print("  missed_attacks = attack modes that would NOT be flagged")
     print(table.to_string(index=False))
 
+    # Step 6: save the chart and tables in results
     os.makedirs(args.out, exist_ok=True)
     chart_path = os.path.join(args.out, "threshold_chart.png")
     draw_chart(summary, args.window, thresholds, chart_path)

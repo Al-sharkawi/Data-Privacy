@@ -8,6 +8,12 @@ server does not need to be running:
 Login events are written with made-up timestamps, so the 60-second window
 and the 5-minute "attack still active" period can be tested without waiting.
 """
+# =========================================================
+#  DETECTOR TESTS
+# =========================================================
+#  Use a temporary copy of the database, so app.db is not touched,
+#  and the server is not needed:  python tests/test_detector.py
+#  Fake timestamps let us test 60 seconds and 5 minutes without waiting.
 import os
 import shutil
 import sys
@@ -68,6 +74,7 @@ def count(rule, ip):
     return db.session.query(Alert).filter(Alert.rule == rule, Alert.ip == ip).count()
 
 
+# R1: below the threshold no alert, at the threshold one alert
 def test_r1():
     ip = "10.0.0.1"
     fired = [rules(attempt(ip, "alice", False, i)) for i in range(X - 1)]
@@ -82,6 +89,7 @@ def test_r1():
           all(m == [] for m in more) and count("R1", ip) == 1)
 
 
+# A slow attack stays under the threshold (known weakness)
 def test_r1_window():
     ip = "10.0.0.2"
     # One fail every 20 s: never more than 3 inside any 60 s window.
@@ -94,6 +102,7 @@ def test_r1_window():
           all(f == [] for f in fired))
 
 
+# After 5 minutes a new attack gets a new alert
 def test_r1_new_attack():
     ip = "10.0.0.3"
     for i in range(X):
@@ -105,6 +114,7 @@ def test_r1_new_attack():
           rules(again) == ["R1"] and count("R1", ip) == 2)
 
 
+# Two attempts at the same moment give one alert only
 def test_r1_same_instant():
     """Two attempts 1 ms apart, checked in the 'wrong' order, still give one alert."""
     ip = "10.0.0.31"
@@ -120,6 +130,7 @@ def test_r1_same_instant():
     check("R1: two attempts at the same instant -> still only one alert", count("R1", ip) == 1)
 
 
+# Attacker pauses, comes back and gets in: R2 must still appear
 def test_r2_resumed_attack():
     """The attacker pauses, comes back inside the active period, then gets in."""
     ip = "10.0.0.32"
@@ -133,6 +144,7 @@ def test_r2_resumed_attack():
     check("R2: success right after that burst is still flagged as a breach", rules(alerts) == ["R2"])
 
 
+# R2: success after R1 from the same IP
 def test_r2():
     ip = "10.0.0.4"
     for i in range(X):
@@ -154,12 +166,14 @@ def test_r2():
           attempt("10.0.0.99", "victim", True, 3) == [])
 
 
+# Normal user: two typos then success, no alert
 def test_normal_user():
     ip = "10.0.0.6"
     fired = attempt(ip, "bob", False, 0) + attempt(ip, "bob", False, 2) + attempt(ip, "bob", True, 5)
     check("Normal user: two typos then success -> no alert at all", fired == [])
 
 
+# R3: different usernames from the same IP
 def test_r3():
     ip = "10.0.0.7"
     fired = [rules(attempt(ip, f"user{i}", False, i)) for i in range(N - 1)]
@@ -185,6 +199,7 @@ def test_r3():
               rules(attempt(ip, "victim", True, N + 1)) == ["R2"])
 
 
+# An error inside the detector must not stop the login
 def test_fail_safe():
     class Broken:
         success = False
@@ -212,6 +227,7 @@ def saved(rule, ip):
         return count(rule, ip)
 
 
+# Real test through /login, and who may open the alerts page
 def test_login_route_and_page():
     """Real requests through /login. Runs outside the app context, like a browser."""
     def post_login(client, uname, password, role, ip):

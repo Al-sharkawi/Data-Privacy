@@ -57,6 +57,9 @@ class Transaction(db.Model):
     tr_trgt= db.Column(db.Integer, index=False, unique=False)
 
 
+# The alerts table. Column names are agreed with the team, do not rename.
+# id = number, ts = time, rule = R1/R2/R3, severity = medium/high,
+# ip = source, username = account, details = explanation
 class Alert(db.Model):
     """One row per detection alert (Tibah). Created by bank/detector.py.
 

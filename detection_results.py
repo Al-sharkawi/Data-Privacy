@@ -1,28 +1,5 @@
-"""Measure the detector: caught / missed / false alarms / time to detect (Tibah).
 
-Runs Yousef's traffic scripts one after the other against the LOCAL app and
-then reads what the detector did from app.db:
 
-    1. normal traffic      -> every alert here is a false alarm
-    2. bruteforce fast     -> expect R1, then R2 when the password is found
-    3. bruteforce stuffing -> expect R3 and R1, then R2 when one login works
-    4. bruteforce slow     -> expect NO alert: it stays under the threshold.
-                              This is the known limit of a threshold rule.
-
-Start the app first (flask run) and seed the test users (seed_test_users.py):
-
-    python detection_results.py              # everything, about 10 minutes
-    python detection_results.py --rounds 2   # less normal traffic: quicker, weaker
-    python detection_results.py --skip slow  # leave out the slow attack (3+ min)
-
-If you change a setting in bank/detector.py, restart `flask run` before
-measuring: a server that is already running keeps the old values.
-
-Output: results/detection_results.csv and results/detection_results.md
-
-Only ever talks to 127.0.0.1 (same check as bruteforce.py). Reads app.db,
-never writes to it - the rows come from the app itself.
-"""
 import argparse
 import csv
 import os
@@ -48,6 +25,7 @@ SCENARIOS = ["normal", "fast", "stuffing", "slow"]
 NORMAL_IPS = sorted({u["ip"] for u in NORMAL_USERS})
 
 
+# Read from the database (read only)
 def query(db, sql, params=()):
     con = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)  # read-only
     try:
@@ -56,6 +34,8 @@ def query(db, sql, params=()):
         con.close()
 
 
+# Checks before starting: target is local, server is running,
+# tables exist and the test users were added
 def preflight(db):
     bruteforce._check_local(bruteforce.TARGET)
     normal_traffic._check_local(normal_traffic.TARGET)
@@ -81,6 +61,8 @@ def wait_until_quiet(db, ips, label):
     Starting too soon after a previous run would make the numbers wrong.
     """
     marks = ",".join("?" for _ in ips)
+    # Wait so an earlier run does not change the result:
+    # 5 minutes after the last alert, 60 seconds after the last failure
     while True:
         now = datetime.now()
         last_alert = query(db, f"SELECT MAX(ts) FROM alerts WHERE ip IN ({marks})", ips)[0][0]
@@ -97,6 +79,9 @@ def wait_until_quiet(db, ips, label):
         time.sleep(min(wait + 1, 30))
 
 
+# Run one scenario and measure it:
+# wait -> note start time -> run -> note end time
+# -> read attempts and alerts in between -> decide the result
 def measure(db, name, ips, run):
     """Run one scenario and collect what was logged and which alerts it raised."""
     wait_until_quiet(db, ips, name)
@@ -129,19 +114,24 @@ def measure(db, name, ips, run):
         "attempts_to_detect": "-",
     }
 
+    # No attempts were logged, so we cannot judge
     if not events:
         row["result"] = "NO DATA (no login attempts were logged - IP blocked, or the app uses another database?)"
         return row
 
+    # In normal traffic every alert is a false alarm
     if name == "normal":
         # Nothing here is an attack, so every alert is a false alarm.
         row["false_alarms"] = len(alerts)
         row["result"] = "OK (no alerts)" if not alerts else "FALSE ALARM"
         return row
 
+    # Did the attacker log in at least once?
     got_in = any(e[1] for e in events)
     row["attacker_got_in"] = "yes" if got_in else "no"
     row["false_alarms"] = len(other)
+    # Alert found = CAUGHT, no alert = MISSED.
+    # Also measure after how many seconds and attempts it was detected.
     if own and events:
         first_attempt = datetime.fromisoformat(events[0][0])
         first_alert = datetime.fromisoformat(own[0][0])
@@ -170,6 +160,7 @@ def text_table(rows):
     return "\n".join(lines)
 
 
+# Runs everything
 def main():
     ap = argparse.ArgumentParser(description="Run normal traffic and every attack mode, then report detection results.")
     ap.add_argument("--db", default=DEFAULT_DB, help="SQLite file the running app uses (default: app.db)")
@@ -181,6 +172,7 @@ def main():
     args = ap.parse_args()
 
     preflight(args.db)
+    # The four scenarios: the IPs and how to run each one
     plan = {
         "normal": (NORMAL_IPS, lambda: normal_traffic.run(args.rounds)),
         "fast": ([bruteforce.ATTACKER_IP["fast"]], lambda: bruteforce.fast(0.3)),
@@ -217,6 +209,7 @@ def main():
     for n in notes:
         print("  " + n)
 
+    # Save the results as csv and md
     os.makedirs(args.out, exist_ok=True)
     cols = list(rows[0])
     with open(os.path.join(args.out, "detection_results.csv"), "w", encoding="utf-8", newline="") as fh:

@@ -8,6 +8,18 @@ from bank.hardening import active_lock, lock_if_needed, too_many_requests
 from bank.security import role_required
 from sqlalchemy import or_, desc
 from flask_login import current_user, login_user, logout_user, login_required
+# Import the alerts table and the detector function
+from bank.models import Alert
+from bank.detector import check_login_event
+from bank.mitigation import respond
+
+
+def detect_and_respond(event, hardening):
+    new_alerts = check_login_event(event)
+    if hardening:
+        for alert in new_alerts:
+            respond(alert)
+    return new_alerts
 
 
 @app.route('/')
@@ -41,14 +53,22 @@ def login():
             return render_template('login.html', page='login'), 429
 
         if hardening and active_lock(uname):
-            log_login_attempt(uname, role, False)
+            detect_and_respond(log_login_attempt(uname, role, False), hardening)
             flash('Too many failed attempts. This account is temporarily locked - try again later.', category='danger')
             return redirect(url_for('login'))
 
         user = db.session.query(Login).filter(Login.uname==uname, Login.role==role).first()
         success = bool(user and user.check_password(password or ''))
         # Record every attempt (success or failure) in login_events
-        log_login_attempt(uname, role, success)
+        event = log_login_attempt(uname, role, success)
+        # Steps of a POST on /login:
+        # read form -> check password -> save the attempt
+        # -> run the detector -> mitigation responds -> log in or show an error
+        # The detector only detects and alerts. Blocking is done by mitigation.
+        new_alerts = detect_and_respond(event, hardening)
+        if hardening and success and any(a.rule == 'R2' for a in new_alerts):
+            flash('This login looks like part of an attack. The account has been locked for safety.', category='danger')
+            return redirect(url_for('login'))
         if hardening and not success and lock_if_needed(uname):
             flash('Too many failed attempts. This account is temporarily locked - try again later.', category='danger')
             return redirect(url_for('login'))
@@ -478,6 +498,20 @@ def statement():
         else:
             flash("Either one is mandatory", category="danger")
     return render_template('statement.html', page='statement', acnt_ids=acnt_ids, trnsctn=trnsctn, resultMsg=resultMsg)
+
+
+# Detection alerts (R1/R2/R3) - teller role only
+# Alerts page. You must be logged in, and only a teller can see it
+# (others get 403) because it shows sensitive data: IPs and usernames
+@app.route('/teller/alerts')
+@login_required
+@role_required('teller')
+def alerts():
+    if current_user.role != 'teller':
+        return redirect(url_for('error_403'))
+    # The last 200 alerts, newest first
+    rows = db.session.query(Alert).order_by(desc(Alert.ts), desc(Alert.id)).limit(200).all()
+    return render_template('alerts.html', page='alerts', alerts=rows)
 
 
 # Ajax target.

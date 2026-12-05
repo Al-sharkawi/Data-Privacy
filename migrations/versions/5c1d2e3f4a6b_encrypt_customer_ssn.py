@@ -1,7 +1,7 @@
 """add encrypted SSN columns to customer
 
 Revision ID: 5c1d2e3f4a6b
-Revises: 3b7e1c5a9d42
+Revises: 4a8f2c6d1e53
 Create Date: 2026-12-02 21:40:00
 
 """
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 revision = '5c1d2e3f4a6b'
-down_revision = '3b7e1c5a9d42'
+down_revision = '4a8f2c6d1e53'
 branch_labels = None
 depends_on = None
 

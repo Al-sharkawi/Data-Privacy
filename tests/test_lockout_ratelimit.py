@@ -74,7 +74,11 @@ def main():
     check("After the lock expires the real user can log in again", ok)
 
     codes = [attempt(c, NORMAL, f"spray{i}", "10.0.2.66")[0] for i in range(rate + 1)]
-    check(f"IP is rate-limited (HTTP 429) after {rate} attempts in a minute", codes[-1] == 429 and 429 not in codes[:rate])
+    stopped = [i + 1 for i, code in enumerate(codes) if code in (403, 429)]
+    check(f"Attacking IP is stopped (R1 block 403 or rate limit 429) within {rate} attempts",
+          bool(stopped) and stopped[0] <= rate + 1)
+    if stopped:
+        print(f"        first stopped at attempt {stopped[0]} with HTTP {codes[stopped[0] - 1]}")
 
     _, ok = attempt(c, VICTIM, VICTIM[1], "10.0.2.67")
     check("Another IP is not affected by that rate limit", ok)

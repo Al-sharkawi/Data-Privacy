@@ -3,6 +3,7 @@ from datetime import datetime
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_login import UserMixin
 from bank import login
+from bank.field_crypto import decrypt_ssn, encrypt_ssn, mask_ssn, ssn_index
 
 @login.user_loader
 def load_user(id):
@@ -11,6 +12,8 @@ def load_user(id):
 class Customer(db.Model):
     cust_id = db.Column(db.Integer, primary_key=True)
     cust_ssn = db.Column(db.Integer, index=True, unique=True)
+    cust_ssn_enc = db.Column(db.String(80))
+    cust_ssn_hash = db.Column(db.String(64), index=True, unique=True)
     cust_name = db.Column(db.String(20), index=False, unique=False)
     cust_age = db.Column(db.Integer, index=False, unique=False)
     cust_addr1 = db.Column(db.Text, index=False, unique=False)
@@ -21,6 +24,23 @@ class Customer(db.Model):
     cust_status = db.Column(db.String(20), index=False, unique=False)
     cust_message = db.Column(db.String(20), index=False, unique=False)
     account = db.relationship('Account', backref='customer')
+
+    def set_ssn(self, ssn):
+        self.cust_ssn_enc = encrypt_ssn(ssn)
+        self.cust_ssn_hash = ssn_index(ssn)
+        self.cust_ssn = None
+
+    @property
+    def ssn(self):
+        return decrypt_ssn(self.cust_ssn_enc)
+
+    @property
+    def ssn_masked(self):
+        return mask_ssn(self.ssn)
+
+    @staticmethod
+    def ssn_lookup(ssn):
+        return Customer.cust_ssn_hash == ssn_index(ssn)
 
 
 class Login(UserMixin, db.Model):
@@ -96,3 +116,34 @@ class LoginEvent(db.Model):
     username = db.Column(db.String(64), index=True)
     role = db.Column(db.String(20))
     success = db.Column(db.Boolean, nullable=False, default=False)
+
+
+class AccountLock(db.Model):
+    __tablename__ = 'account_locks'
+
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(64), index=True, nullable=False)
+    locked_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    locked_until = db.Column(db.DateTime, index=True, nullable=False)
+    reason = db.Column(db.String(200))
+
+
+class BlockedIP(db.Model):
+    __tablename__ = 'blocked_ips'
+
+    id = db.Column(db.Integer, primary_key=True)
+    ip = db.Column(db.String(45), index=True, nullable=False)
+    blocked_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    blocked_until = db.Column(db.DateTime, index=True, nullable=False)
+    reason = db.Column(db.String(200))
+
+
+class MitigationAction(db.Model):
+    __tablename__ = 'mitigation_actions'
+
+    id = db.Column(db.Integer, primary_key=True)
+    ts = db.Column(db.DateTime, index=True, nullable=False, default=datetime.now)
+    rule = db.Column(db.String(10))
+    ip = db.Column(db.String(45))
+    username = db.Column(db.String(64))
+    action = db.Column(db.String(200), nullable=False)

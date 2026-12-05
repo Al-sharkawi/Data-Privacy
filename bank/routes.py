@@ -3,12 +3,23 @@ from flask import render_template, request, redirect, url_for, flash
 from bank.models import Customer, Login, Account, Transaction, db
 from datetime import datetime
 from bank.forms import RegisterForm, LoginForm, AccountForm
-from bank.login_log import log_login_attempt
+from bank.login_log import client_ip, log_login_attempt
+from bank.hardening import active_lock, lock_if_needed, too_many_requests
+from bank.security import role_required
 from sqlalchemy import or_, desc
 from flask_login import current_user, login_user, logout_user, login_required
 # Import the alerts table and the detector function
 from bank.models import Alert
 from bank.detector import check_login_event
+from bank.mitigation import respond
+
+
+def detect_and_respond(event, hardening):
+    new_alerts = check_login_event(event)
+    if hardening:
+        for alert in new_alerts:
+            respond(alert)
+    return new_alerts
 
 
 @app.route('/')
@@ -34,16 +45,33 @@ def login():
         password = request.form.get('password')
         role = request.form.get('role')
         remember_me = bool(request.form.get('remember_me')) # Radio
+
+        hardening = app.config['HARDENING_ENABLED']
+
+        if hardening and too_many_requests(client_ip()):
+            flash('Too many login attempts from your network. Wait a minute and try again.', category='danger')
+            return render_template('login.html', page='login'), 429
+
+        if hardening and active_lock(uname):
+            detect_and_respond(log_login_attempt(uname, role, False), hardening)
+            flash('Too many failed attempts. This account is temporarily locked - try again later.', category='danger')
+            return redirect(url_for('login'))
+
         user = db.session.query(Login).filter(Login.uname==uname, Login.role==role).first()
         success = bool(user and user.check_password(password or ''))
         # Record every attempt (success or failure) in login_events
         event = log_login_attempt(uname, role, success)
         # Steps of a POST on /login:
         # read form -> check password -> save the attempt
-        # -> run the detector -> log in or show an error
+        # -> run the detector -> mitigation responds -> log in or show an error
         # The detector only detects and alerts. Blocking is done by mitigation.
-        # Detection rules R1/R2/R3 - returns the new alerts (for mitigation)
-        new_alerts = check_login_event(event)
+        new_alerts = detect_and_respond(event, hardening)
+        if hardening and success and any(a.rule == 'R2' for a in new_alerts):
+            flash('This login looks like part of an attack. The account has been locked for safety.', category='danger')
+            return redirect(url_for('login'))
+        if hardening and not success and lock_if_needed(uname):
+            flash('Too many failed attempts. This account is temporarily locked - try again later.', category='danger')
+            return redirect(url_for('login'))
         if success:
             login_user(user, remember=remember_me)
             user.last_login = datetime.now()
@@ -84,6 +112,7 @@ def register():
 
 @app.route('/customer')
 @login_required
+@role_required('customer')
 def customer_home():
     if current_user.role == "teller":
         return redirect(url_for('error_403')) # Access denied
@@ -92,6 +121,7 @@ def customer_home():
 
 @app.route('/customer/create', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def create_customer():
     form = RegisterForm()
     if form.validate_on_submit():
@@ -105,8 +135,12 @@ def create_customer():
         cust_last_update = datetime.now()
         cust_status = 'Active'
         cust_message = 'Profile Created'
-        customer = Customer(cust_ssn=cust_ssn, cust_name=cust_name, cust_age=cust_age, cust_addr1=cust_addr1,
+        if db.session.query(Customer).filter(Customer.ssn_lookup(cust_ssn)).first():
+            flash('A customer with this SSN already exists.', category='danger')
+            return render_template('create_customer.html', page='create_customer', form=form)
+        customer = Customer(cust_name=cust_name, cust_age=cust_age, cust_addr1=cust_addr1,
                     cust_addr2=cust_addr2, cust_city=cust_city, cust_state=cust_state, cust_last_update=cust_last_update, cust_status=cust_status, cust_message=cust_message)
+        customer.set_ssn(cust_ssn)
         db.session.add(customer)
         db.session.commit()
         flash('Customer creation initiated successfull !.', category='info')
@@ -119,6 +153,7 @@ def create_customer():
 
 @app.route('/customer/update', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def update_customer():
     customer = None
     errors = None
@@ -154,7 +189,7 @@ def update_customer():
             if cust_ssn.strip() == '' and cust_id.strip() == '':
                 flash("Either one is mandatory and must be a 9-digit number", category='danger')
             else:
-                customer = db.session.query(Customer).filter(or_(Customer.cust_ssn == cust_ssn, Customer.cust_id == cust_id)).first()
+                customer = db.session.query(Customer).filter(or_(Customer.ssn_lookup(cust_ssn), Customer.cust_id == cust_id)).first()
                 if customer:
                     flash("Customer Found !", category='success')
                 else:
@@ -164,6 +199,7 @@ def update_customer():
 
 @app.route('/customer/delete', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def delete_customer():
     customer = None
     if request.method == 'POST':
@@ -189,7 +225,7 @@ def delete_customer():
             if cust_ssn.strip() == '' and cust_id.strip() == '':
                 flash("Either one is mandatory and must be a 9-digit number", category='danger')
             else:
-                customer = db.session.query(Customer).filter(or_(Customer.cust_ssn == cust_ssn, Customer.cust_id == cust_id)).first()
+                customer = db.session.query(Customer).filter(or_(Customer.ssn_lookup(cust_ssn), Customer.cust_id == cust_id)).first()
                 if customer:
                     flash("Customer Found !", category='success')
                 else:
@@ -200,6 +236,7 @@ def delete_customer():
 
 @app.route('/customer/status')
 @login_required
+@role_required('customer')
 def customer_status():
     if current_user.role == 'teller':
         return redirect(url_for('error_403'))
@@ -209,6 +246,7 @@ def customer_status():
 
 @app.route('/account/create', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def create_account():
     form = AccountForm()
     cust_ids = db.session.query(Customer.cust_id).all()
@@ -237,6 +275,7 @@ def create_account():
 
 @app.route('/account/delete', methods=['GET', 'POST'])
 @login_required
+@role_required('customer')
 def delete_account():
     account = None
     if request.method == 'POST':
@@ -271,6 +310,7 @@ def delete_account():
 
 @app.route('/account/status')
 @login_required
+@role_required('customer')
 def account_status():
     if current_user.role == 'teller':
         return redirect(url_for('error_403'))
@@ -280,6 +320,7 @@ def account_status():
 
 @app.route('/teller')
 @login_required
+@role_required('teller')
 def teller_home():
     if current_user.role == 'customer':
         return redirect(url_for('error_403'))
@@ -288,6 +329,7 @@ def teller_home():
 
 @app.route('/teller/account_details', methods=['GET', 'POST'])
 @login_required
+@role_required('teller')
 def account_details():
     key = None
     account = None
@@ -316,6 +358,7 @@ def account_details():
 
 @app.route('/teller/deposit', methods=['GET', 'POST'])
 @login_required
+@role_required('teller')
 def deposit():
     account = None
     prev_balance = None
@@ -345,6 +388,7 @@ def deposit():
 
 @app.route('/teller/withdraw', methods=['GET', 'POST'])
 @login_required
+@role_required('teller')
 def withdraw():
     account = None
     prev_balance = None
@@ -377,6 +421,7 @@ def withdraw():
 
 @app.route('/teller/transfer', methods=['GET', 'POST'])
 @login_required
+@role_required('teller')
 def transfer():
     tr_history = None
     if request.method == 'POST':
@@ -424,6 +469,7 @@ def transfer():
 
 @app.route('/teller/statement')
 @login_required
+@role_required('teller')
 def statement():
     if current_user.role == 'customer':
         return redirect(url_for('error_403'))
@@ -459,6 +505,7 @@ def statement():
 # (others get 403) because it shows sensitive data: IPs and usernames
 @app.route('/teller/alerts')
 @login_required
+@role_required('teller')
 def alerts():
     if current_user.role != 'teller':
         return redirect(url_for('error_403'))

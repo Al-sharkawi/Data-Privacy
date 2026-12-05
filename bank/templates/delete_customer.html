@@ -39,7 +39,7 @@
             <div class="form-group">
                 <label class="control-label col-sm-2" for="cust_ssn">Customer SSN</label>
                 <div class="col-sm-10">
-                    <input type="text" class="form-control" id="cust_ssn" name="cust_ssn" value="{{ customer.cust_ssn }}" readonly>
+                    <input type="text" class="form-control" id="cust_ssn" name="cust_ssn" value="{{ customer.ssn_masked }}" readonly>
                 </div>
             </div>
             <div class="form-group">
@@ -67,7 +67,7 @@
                     {% else %}
                         <button type="submit" class="btn btn-success">Reactivate</button>
                     {% endif %}
-                        <span style='margin-left: 5%;'>You can Update this customer <a class="text-info text-bold" href="{{ url_for('update_customer', cust_ssn=customer.cust_ssn, cust_id=customer.cust_id) }}"><b>Here</b></a></span>
+                        <span style='margin-left: 5%;'>You can Update this customer <a class="text-info text-bold" href="{{ url_for('update_customer', cust_ssn='', cust_id=customer.cust_id) }}"><b>Here</b></a></span>
                 </div>
             </div>
         </form>
